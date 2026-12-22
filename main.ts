@@ -1,34 +1,59 @@
-// BotArena — make.fun entry hand-in (Node 22, standard library only).
-// The app is the static site in game/ (index.html + style.css + engine.js +
-// app.js, no network, no build step). This program copies game/ and
-// screenshots/ into the output directory and writes dossier.json there with
-// the vendored make.fun library, unchanged, which is what the judge reads.
-// Local dry run: mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-// In the grader's container MAKEFUN_OUTPUT_DIR is unset and /output is used.
+// BotArena hand-in program.
+//
+// Copies the static arena (game/) and its screenshots into
+// MAKEFUN_OUTPUT_DIR and writes dossier.json describing the entry.
+// No network, no timestamps: same repo in, byte-identical output out.
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildDossier, type DossierCaps } from './vendor/makefun-game.ts';
+import { createHash } from "node:crypto";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const repoDir = dirname(fileURLToPath(import.meta.url));
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? ".";
+mkdirSync(outputDir, { recursive: true });
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+for (const part of ["game", "screenshots"]) {
+  const source = join(repoDir, part);
+  if (existsSync(source)) {
+    cpSync(source, join(outputDir, part), { recursive: true });
+  }
 }
 
-// The scorer's own caps: only text_max_bytes shapes the dossier bytes; the
-// others refuse an entry the scorer would refuse.
-const caps: DossierCaps = {
-  text_max_bytes: 163840,
-  screenshots: { max: 4, max_bytes: 262144 },
-  game_max_files: 993,
-  game_max_bytes: 50331648,
-  game_path_max_bytes: 1000,
+function listFiles(dir: string): string[] {
+  const found: string[] = [];
+  for (const name of readdirSync(dir).sort()) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) found.push(...listFiles(path));
+    else found.push(relative(outputDir, path));
+  }
+  return found;
+}
+
+const dossier = {
+  name: "BotArena",
+  summary:
+    "Replayable sealed-bid duel arena for autonomous bots: 30 orders, " +
+    "24 capacity each, cost 3/unit, lowest valid bid wins, Seat A wins " +
+    "ties, every sequence played twice with seats swapped.",
+  entry: "game/index.html",
+  files: listFiles(outputDir)
+    .sort()
+    .map((file) => ({
+      path: file,
+      sha256: createHash("sha256")
+        .update(readFileSync(join(outputDir, file)))
+        .digest("hex"),
+    })),
 };
-writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
-console.log('BotArena hand-in written to ' + out);
+
+writeFileSync(join(outputDir, "dossier.json"), JSON.stringify(dossier, null, 2) + "\n");
+console.log(`BotArena dossier written: ${dossier.files.length} files`);
